@@ -9,7 +9,8 @@
 # 확인 항목
 #   T1 현재 전환 방식(Stop-Process -Force): stop 백업 생성 여부, lock 잔존, 무결성, 건수, 같은 DB 재기동
 #   T2 외부 "정상 종료" 시도(taskkill 비강제, node process.kill SIGTERM): Windows에서 종료 핸들러가 실제로 도는지
-#   T3 권장 절차 Stop-AtlasServerSafely: 대상 PID 검증 → 트리 종료 → 포트 해제 확인 → 오프라인 CLI 백업
+#   T3 Stop-AtlasServerSafely: 대상 PID 검증 → 트리 강제 종료(taskkill /T /F, 정상 종료 아님) → 포트 해제 확인 → 중단 후 CLI 백업(추가 보호)
+#      ※ 운영 전환에서는 이 함수 호출 '전'에 서버 가동 중 일관된 백업(VACUUM INTO)·무결성 확인이 반드시 선행돼야 한다(이 스크립트 범위 밖).
 #   T4 다른 node 프로세스 보호: 명령줄이 다른 node 프로세스는 종료 대상에서 거부되는지
 param(
   [Parameter(Mandatory = $true)][string]$ReleaseDir,
@@ -78,10 +79,11 @@ function Get-DbFacts([string]$File) {
   (& $Node -e $js $File 2>$null) | ConvertFrom-Json
 }
 
-# ── 권장 종료 절차(전환 스크립트 반영 대상) ─────────────────────────────────────────────
+# ── 강제 종료 절차 참조 구현(로컬 원본 확보 후 전환 스크립트 반영 검토) ─────────────────────────────────────────────
 # Windows에는 외부에서 node 종료 핸들러(SIGTERM)를 실행시킬 신호가 없다(Node 문서: SIGTERM 미지원,
-# process.kill SIGINT/SIGTERM은 무조건 종료). 따라서 "정상 종료 후 강제" 대신
-# "대상 검증 → 트리 강제 종료 → 포트 해제 확인 → 서버가 멈춘 DB를 오프라인 CLI로 백업·검증"으로 같은 안전성을 만든다.
+# process.kill SIGINT/SIGTERM은 무조건 종료 — Windows 실측 대기).
+# 이 함수는 정상 종료가 아니라 "대상 검증 → 트리 강제 종료 → 포트 해제 확인 → 중단 후 백업(추가 보호)"이다.
+# 1차 데이터 보호는 호출 전 서버 가동 중 일관된 백업으로 확보해야 하며, 이 함수가 그것을 대체하지 않는다.
 function Stop-AtlasServerSafely {
   param(
     [Parameter(Mandatory = $true)][int]$Port,
